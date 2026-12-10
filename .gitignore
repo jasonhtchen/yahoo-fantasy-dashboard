@@ -1,0 +1,17 @@
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Python
+__pycache__/
+.venv/
+
+# Local data and historical backups
+data/
+archive/
+
+# Credentials
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
