@@ -3,7 +3,8 @@ from pathlib import Path
 import os,sys,sqlite3,json,traceback,contextlib,tempfile
 from datetime import datetime
 import pandas as pd
-import auth,history,collect,process,player_history
+import audit_freeze,time
+import auth,history,collect,process,player_history,trades
 
 PROJECT=Path(__file__).resolve().parent.parent
 TABLES={'team_stats':'team_daily_snapshot','roster_snapshot':'roster_snapshot',
@@ -41,7 +42,9 @@ def load_daily(db,folder,weekly):
                         raise ValueError('Scoreboard opponent mismatch')
                 if key in ('roster_snapshot','player_daily','rostered_player_stats'):
                     expected={'my':team,'opponent':m['league_context'][name]['opponent_key']}
-                    if set(zip(g.team_role,g.team_key))!=set(expected.items()):
+                    members = {r[0] for r in db.execute("SELECT team_key FROM teams WHERE league_key=?",(lk,))}
+                    pairs = set(expected.items()) | {("other",k) for k in members-set(expected.values())}
+                    if len(members)!=size or set(zip(g.team_role,g.team_key))!=pairs:
                         raise ValueError('Roster mismatch '+name)
                     if key=='rostered_player_stats':
                         if (set(g.roster_date)!={m['rolling_roster_dates'][name]} or
@@ -88,7 +91,9 @@ def publish(db,rid,dest=DEST):
                     snap.execute(f'DELETE FROM {table} WHERE run_id<>?',(rid,))
                     if table!='nba_game_log' and not snap.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]:
                         raise ValueError('Empty snapshot '+table)
-                snap.execute("DELETE FROM sync_log")
+                for name in (*trades.TABLES,'quality_report','run_metrics','ownership_changes'):
+                    snap.execute(f'DELETE FROM {name} WHERE run_id<>?',(rid,))
+                snap.execute("DELETE FROM sync_log WHERE run_id<>(SELECT history_run FROM pipeline_runs WHERE run_id=?) OR result<>'deferred'",(rid,))
             snap.execute('VACUUM')
             if snap.execute('PRAGMA integrity_check').fetchall()!=[('ok',)] or snap.execute('PRAGMA foreign_key_check').fetchall():
                 raise ValueError('SQLite snapshot validation failed')
@@ -98,10 +103,11 @@ def publish(db,rid,dest=DEST):
     print('SUCCESS',rid,dest.resolve())
 
 def pipeline(get):
+    start=time.monotonic()
     raw=collect.collect(get)
     folder=process.process(raw)
     # Back up the previous warehouse once before the first v0.3 write.
-    backup=history.DB.with_name("fantasy_before_v03.sqlite3")
+    backup=history.DB.with_name("fantasy_before_freeze06.sqlite3")
     if not backup.exists():
         tmp=backup.with_suffix(".tmp")
         with contextlib.closing(sqlite3.connect(history.DB)) as src, contextlib.closing(sqlite3.connect(tmp)) as dst:
@@ -114,7 +120,11 @@ def pipeline(get):
         if db.execute("SELECT COUNT(*) FROM sync_log WHERE run_id=? AND result='error'",(weekly,)).fetchone()[0]:
             raise RuntimeError('Weekly sync failed. See sync_log. Previous delivery kept.')
         rid=load_daily(db,folder,weekly)
+        trades.sync(db,get,rid)
+        warnings=audit_freeze.finish(db,rid,get,start)
         publish(db,rid)
+        print('TOTAL_SECONDS',round(time.monotonic()-start,2),'DB_BYTES',DEST.stat().st_size,
+              'PEAK_MIB',audit_freeze.peak_mib(),'WARNINGS',warnings)
         return db.execute("SELECT state, matched, pool, last_game FROM feature_status WHERE run_id=?", (rid,)).fetchone()
 
 @contextlib.contextmanager
@@ -163,6 +173,8 @@ def main():
                 state, matched, pool, last = pipeline(auth.Yahoo().get)
         print(f'Player history: {state}, covered {matched}/{pool}, NBA last game {last}')
         if state not in ('live','cache'): print('WARNING: NBA feed unavailable. Check Yahoo daily coverage and last5 GP in player_features.')
+        with contextlib.closing(sqlite3.connect(DEST.resolve().as_uri()+'?mode=ro',uri=True)) as outdb:
+            print("QUALITY WARNINGS:",outdb.execute("SELECT warnings FROM run_metrics").fetchone()[0])
         print('SUCCESS:',DEST.resolve())
         return 0
     except Exception as e:

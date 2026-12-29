@@ -183,6 +183,14 @@ def save_week(db,code,parsed,rid,stamp,path,anchor):
     check(int(anchor['start_week'])<=w<=int(anchor['end_week']),'超出賽季')
     check(str(meta['season'])==str(anchor['season']),'跨賽季混用')
     check(w<=current or state=='scheduled','未來週狀態異常')
+    # Only a previously saved provisional week may wait one more cycle.
+    if w == current-1 and state == 'provisional':
+        previous=db.execute('SELECT state,week_start,week_end FROM week_state WHERE league_key=? AND week=?',
+                            (lk,w)).fetchone()
+        known={x[0] for x in db.execute('SELECT team_key FROM teams WHERE league_key=?',(lk,))}
+        if (previous == ('provisional',start,end) and known == set(seen)
+                and all(pair[4] in ('midevent','postevent','preevent') for pair in pairs)):
+            return 'deferred'
     check(w>=current or state=='final','過去週尚未結算，保留舊資料')
     old=db.execute('SELECT state,fetched_at FROM week_state WHERE league_key=? AND week=?',(lk,w)).fetchone()
     if old:
@@ -225,10 +233,10 @@ def sync(db,get,selected,force,ahead,root):
             path.write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding='utf-8')
             parsed=parse(payload,code,w)
             with db:
-                save_week(db,code,parsed,rid,stamp,raw,anchor)
+                result=save_week(db,code,parsed,rid,stamp,raw,anchor) or parsed[4]
                 db.execute('INSERT INTO sync_log VALUES (?,?,?,?,?,?,?)',
-                           (rid,stamp,lk,parsed[1],parsed[4],endpoint,raw))
-            print(code,'W'+str(parsed[1]),parsed[4],len(parsed[-1]),'筆結算')
+                           (rid,stamp,lk,parsed[1],result,endpoint,raw))
+            print(code,'W'+str(parsed[1]),result,len(parsed[-1]),'筆結算')
             return parsed[0]
         except Exception as e:
             msg=type(e).__name__+' '+str(e)[:170]

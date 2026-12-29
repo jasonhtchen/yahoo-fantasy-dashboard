@@ -379,7 +379,10 @@ def collect(fetch_yahoo_data):
         "category_fa_enabled": COLLECT_CATEGORY_FA
     }
     import player_history
-    manifest["collector_version"] = "0.7.2"
+    import league_rosters
+    manifest["collector_version"] = "freeze-0.6"
+    manifest["extra_player_keys"] = league_rosters.expand(
+        output_dir,manifest,fetch_yahoo_data,WINDOWS,check_window,roster_keys)
     manifest["nba_history"] = player_history.collect_sources(output_dir, manifest, fetch_yahoo_data, fa_keys)
     (output_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"

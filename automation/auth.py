@@ -60,8 +60,12 @@ class Yahoo:
         self.access=result['access_token']
 
     def get(self,endpoint):
-        if endpoint in self.cache: return self.cache[endpoint]
+        if endpoint in self.cache:
+            self.hits = getattr(self,'hits',0)+1
+            return self.cache[endpoint]
         for i in range(4):
+            self.calls = getattr(self,'calls',0)+1
+            self.retries = getattr(self,'retries',0)+int(i>0)
             time.sleep(0.4)
             req=Request('https://fantasysports.yahooapis.com/fantasy/v2/'+endpoint+'?format=json',
                         headers={'Authorization':'Bearer '+self.access,'Accept':'application/json'})

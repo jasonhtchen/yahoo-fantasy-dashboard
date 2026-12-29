@@ -447,13 +447,21 @@ def process(raw):
     enriched = manifest["version"] == NEW
     roles = {"my": "", "opponent": "_opp"} if enriched else {"my": ""}
     team_names = team_stats_df.set_index("team_key")["team_name"].to_dict()
+    import league_rosters
+    extra = manifest.get("league_rosters", {})
     def build_daily(day, key_suffix):
-        return pd.DataFrame([
+        records = [
             dict(row, team_role=role, team_name=team_names[row["team_key"]]) for league in LEAGUES
             for role, prefix in roles.items()
             for row in parse_daily_stats(league, raw_payloads[league + prefix + key_suffix],
                                          dict(manifest, analysis_date=day))
-        ])
+        ]
+        for league, keys in extra.items():
+            for key in keys:
+                payload = league_rosters.read(snapshot_dir,key,day)
+                for row in parse_daily_stats(league,payload,dict(manifest,analysis_date=day)):
+                    records.append(dict(row,team_role="other",team_name=team_names[key]))
+        return pd.DataFrame(records)
 
     roster_snapshot_df = build_daily(manifest["analysis_date"], "_daily_stats")
     player_daily_df = build_daily(game_date, suffix)
@@ -464,6 +472,8 @@ def process(raw):
     counts = activity.groupby([player_daily_df["team_role"],player_daily_df["league"]]).sum()
     coverage = counts.loc["my"].astype(int).to_dict()
     role_counts = {r:counts.loc[r].astype(int).to_dict() for r in roles}
+    if extra:
+        role_counts["other"] = counts.loc["other"].astype(int).to_dict()
     print("Activity by team:", role_counts)
     print("Nonzero lines:", coverage)
     if not any(coverage.values()):
@@ -652,10 +662,15 @@ def process(raw):
     def rolling_rows():
         for league,cfg in LEAGUES.items():
             ctx = manifest["league_context"][league]
-            for role in roles:
-                key = cfg["team_key"] if role=="my" else ctx["opponent_key"]
+            targets = [("my",cfg["team_key"]),("opponent",ctx["opponent_key"])]
+            targets.extend(("other",key) for key in extra.get(league,[]))
+            for role,key in targets:
                 for w in WINDOWS:
-                    team = raw_payloads[f"{league}_{role}_rolling_{w}"]["fantasy_content"]["team"]
+                    payload = (league_rosters.read(snapshot_dir,key,w) if role=="other"
+                               else raw_payloads[f"{league}_{role}_rolling_{w}"])
+                    team = payload["fantasy_content"]["team"]
+                    if team[1]["roster"]["date"] != roster_day(ctx):
+                        raise ValueError("Rolling date mismatch")
                     players = team[1]["roster"]["0"]["players"]
                     slots = {fields(p["player"][0])["player_key"]:
                              fields(fields(p["player"][1:])["selected_position"])["position"]
@@ -714,7 +729,7 @@ def process(raw):
 
     processing_manifest = {
         "processing_version": "0.4.2", "phase":"2.3",
-        "team_roles":list(roles), "activity_by_role":role_counts,
+        "team_roles":list(role_counts), "activity_by_role":role_counts,
         "opponent_daily_sources": {l:l+"_opp"+suffix+".json" for l in LEAGUES} if enriched else {},
         "rolling_roster_dates": {l:roster_day(manifest["league_context"][l]) for l in LEAGUES} if enriched else {},
         "source_version": manifest["version"],

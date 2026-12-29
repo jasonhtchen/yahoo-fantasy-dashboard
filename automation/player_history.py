@@ -1,4 +1,4 @@
-"""v0.3.6. Additional player history for both notebook and scheduled runs. No Yahoo session here."""
+"""v0.3.7. Additional player history for both notebook and scheduled runs. No Yahoo session here."""
 import gzip
 import json
 import re
@@ -406,7 +406,7 @@ def waiver_scan(m,get,fa_keys):
         if days and ctx.get('edit_key'):
             for team in 'ATL BOS BKN CHA CHI CLE DAL DEN DET GSW HOU IND LAC LAL MEM MIA MIL MIN NOP NYK OKC ORL PHI PHX POR SAC SAS TOR UTA WAS'.split():
                 play=sorted(d for d in days if str(d)>=ctx['edit_key'] and team in days[d])
-                cal[team]=dict(games_left=len(play),b2b=int(any((b-a).days==1 for a,b in zip(play,play[1:]))))
+                cal[team]=dict(today_game=int(ctx["edit_key"] in {str(d) for d in play}),games_left=len(play),b2b=int(any((b-a).days==1 for a,b in zip(play,play[1:]))))
         m.setdefault('stream_calendar',{})[lg]=cal
         for row in rows.values():row.update(cal.get(row['nba_team'],{}))
         out.append(dict(prefix,entry_key='scan' ,state=state,checked_utc=datetime.now(timezone.utc).isoformat(),
@@ -420,6 +420,102 @@ def waiver_scan(m,get,fa_keys):
 def _watch_path(lk):
     if not re.fullmatch(r'\d+\.l\.\d+',lk):raise ValueError('invalid league')
     return Path('data/waiver_tracker')/(lk+'.json')
+
+def load_pins(m):
+    import csv
+    cfg=Path('data/fantasy_watchlist.csv')
+    if not cfg.exists():
+        save_bytes(cfg,('league,player_key,player_name,compare_drop,skip_reason\n'
+                        'flk,478.p.5506,Norman Powell,Tobias Harris,\n'
+                        'nccu,478.p.10445,Egor Dëmin,,\n').encode('utf-8-sig'))
+    with cfg.open(encoding='utf-8-sig',newline='') as file:
+        reader=csv.DictReader(file)
+        if not {'league','player_key','player_name','compare_drop','skip_reason'}.issubset(reader.fieldnames or []):
+            raise ValueError('watchlist columns')
+        pins={}
+        for row in reader:
+            lg=row['league'].strip().lower()
+            key=row['player_key'].strip()
+            if lg not in ('flk','nccu','orca') or not re.fullmatch(r'\d+\.p\.\d+',key):
+                raise ValueError('watchlist league or key')
+            pins[lg,key]={k:row[k].strip() for k in ('player_name','compare_drop','skip_reason')}
+    return pins
+
+def inject_pins(m,pins):
+    watch=m['waiver_watch']
+    for scan in list(watch):
+        if scan.get('entry_key')!='scan' or not scan.get('league_key'):continue
+        lg=scan['league']
+        existing={r['entry_key'] for r in watch if r['league']==lg}
+        for (l,key),pin in pins.items():
+            if l!=lg or key in existing or not key.startswith(scan['league_key'].split('.')[0]+'.p.'):continue
+            watch.append(dict(league=lg,league_key=scan['league_key'],player_key=key,entry_key=key,
+                              player_name=pin['player_name'],nba_team=None,edit_key=scan.get('edit_key'),
+                              schedule_source=scan.get('schedule_source'),state='conflict',detail='watchlist'))
+
+def review_board(watch,feat,m):
+    # One row per candidate plus a status line for every league, including zero available FAs.
+    idx=['league','player_key']
+    data=watch.copy()
+    data[idx]=data[idx].astype(object)
+    data['priority']=''
+    data['compare_drop']=''
+    data['skip_reason']=''
+    for name in ['14d','season']:
+        block=feat.loc[feat.window.eq(name),idx+['pts','three_pm','stl','blk','reb','ast','gp']].copy()
+        data=data.merge(block.rename(columns={c:c+'_'+name for c in block if c not in idx}),on=idx,how='left')
+    for lg,g in data.groupby('league'):
+        active=g[g.state.isin(['fa','waiver'])]
+        for stat in ['pts_14d','three_pm_14d','stl_14d','blk_14d','reb_14d','ast_14d','pts_season','three_pm_season','stl_season','blk_season','reb_season','ast_season']:
+            scores=pd.to_numeric(active[stat],errors='coerce')
+            for ix in scores[scores.gt(0)].nlargest(3,keep='all').index:
+                data.at[ix,'priority']+=stat+' '
+        for ix in active[active.b2b.eq(1)].index:data.at[ix,'priority']+='B2B '
+    for pin in m.get('review_pins',[]):
+        mask=data.league.eq(pin['league']) & data.player_key.eq(pin['player_key'])
+        data.loc[mask,'priority']='WATCH '+data.loc[mask,'priority']
+        for col in ['compare_drop','skip_reason']:data.loc[mask,col]=pin[col]
+    def decision(r):
+        if r.entry_key=='scan':return 'SCAN_'+r.state.upper()
+        if r.state=='claimed':return 'ROSTERED'
+        if r.state=='conflict':return 'VERIFY'
+        if r.skip_reason:return 'SKIPPED_WITH_REASON'
+        if r.state=='waiver':return 'WAIT_RECHECK'
+        if pd.isna(r.pts_14d) and pd.isna(r.pts_season):return 'CHECK_DATA'
+        return 'PENDING' if r.priority else 'SCREENED_ONLY'
+    data['review_state']=data.apply(decision,axis=1)
+    data['today_game']=None
+    data['idle_today_review_only']=''
+    for lg,g in data.groupby('league'):
+        cal=m.get('stream_calendar',{}).get(lg,{})
+        own=feat[(feat.league==lg)&(feat.team_role=='my')&(feat.window=='14d')]
+        idle=', '.join(r.player_name for r in own.itertuples() if cal.get(r.nba_team,{}).get('today_game')==0)
+        for ix,r in g.iterrows():
+            flag=cal.get(r.nba_team,{}).get('today_game')
+            data.at[ix,'today_game']=flag
+            if flag==1:data.at[ix,'idle_today_review_only']=idle
+        print('[FA REVIEW]',lg,'FA',int(g.state.eq('fa').sum()),'waivers',int(g.state.eq('waiver').sum()),
+              'pending',int(g.review_state.eq('PENDING').sum()),'verify',int(g.review_state.eq('VERIFY').sum()),
+              'scan',list(g[g.entry_key.eq('scan')].state),'watchlist',m.get('pin_status','unknown'))
+        for r in g[g.priority.str.startswith('WATCH')].itertuples():
+            print('[WATCH]',lg,r.player_name,r.review_state,'compare',r.compare_drop,'reason',r.skip_reason)
+    fields=['priority','compare_drop','skip_reason','review_state','today_game','idle_today_review_only']
+    for col in fields:watch[col]=data[col].values
+    watch['pin_status']=m.get('pin_status','unknown')
+    data['pin_status']=watch['pin_status']
+    data['sort_order']=data.priority.str.startswith('WATCH').map({True:0,False:2})
+    data.loc[data.entry_key.eq('scan'),'sort_order']=1
+    data=data.sort_values(['sort_order','league','review_state','pts_14d'],ascending=[True,True,True,False])
+    data=data.drop(columns='sort_order')
+    ordered=['league','player_name','review_state','priority','state','compare_drop','skip_reason','today_game','games_left','injury_status','idle_today_review_only']
+    data=data[ordered+[k for k in data if k not in ordered]]
+    path=Path('data/delivery')/('FA_review_'+str(m['run_id'])+'.csv')
+    if not re.fullmatch(r'[A-Za-z0-9_-]+',str(m['run_id'])):return
+    try:save_bytes(path,data.to_csv(index=False).encode('utf-8-sig'))
+    except OSError as exc:
+        print('[FA REVIEW CSV unavailable]',type(exc).__name__)
+        return
+    print('[FA REVIEW]',path,'screen only, no automatic trades or win estimates')
 
 def _carry(m):
     # Track across Yahoo midnight as well as a change during one long batch.
@@ -486,6 +582,8 @@ def _recheck(m,get):
                     scan.update(state='partial' if scan['state']=='ok' else scan['state'])
                     r.update(state='conflict',detail=reason)
                 else:
+                    if p.get('name',{}).get('full'):r['player_name']=p['name']['full']
+                    if p.get('display_position'):r['eligible_positions']=p['display_position']
                     r.update(state=state,detail='ownership recheck: '+state,injury_status=p.get('status'),
                              checked_utc=datetime.now(timezone.utc).isoformat())
                     if own.get('waiver_date'):r['waiver_date_raw']=own['waiver_date']
@@ -515,6 +613,15 @@ def _sources(folder,m,get,fa_keys,mode=None):
         m['waiver_watch']=[dict(league='all',entry_key='scan',state='error',detail=type(exc).__name__)]
     try:_carry(m)
     except Exception as exc:print('[Waiver tracker]',type(exc).__name__)
+    if m.get('league_context') and m['analysis_date']==m['yahoo_current_date']:
+        try:
+            pins=load_pins(m)
+            m['review_pins']=[dict(league=lg,player_key=key,**pin) for (lg,key),pin in pins.items()]
+            inject_pins(m,pins)
+            m['pin_status']='ok'
+        except Exception as exc:
+            m['pin_status']='ERROR '+type(exc).__name__
+            print('[WATCHLIST ERROR]',m['pin_status'])
     if (mode or os.getenv('FANTASY_HISTORY','auto')).lower()=='yahoo':
         info=dict(state='unavailable',reason='Yahoo requested',season=str(int(m['analysis_date'][:4])-int(int(m['analysis_date'][5:7])<7)),
                   source='NBA skipped',run_id=m['run_id'])
@@ -522,7 +629,7 @@ def _sources(folder,m,get,fa_keys,mode=None):
         info=collect_history(folder,m)
     if info['state']!='unavailable' or m['analysis_date']!=m['yahoo_current_date']:
         return info
-    roster=sorted({k for n,q in m['quality'].items() if '_rolling_' in n for k in q.get('keys',[])})
+    roster=sorted(set(m.get('extra_player_keys',[])) | {k for n,q in m['quality'].items() if '_rolling_' in n for k in q.get('keys',[])})
     keys=roster+sorted({k for page in fa_keys.values() for k in page}-set(roster))
     keys=[k for k in keys if re.fullmatch(r'\d+\.p\.\d+',k)]
     keys+=sorted({r['player_key'] for r in m['waiver_watch'] if r['state'] in ('waiver','conflict')}-set(keys))
@@ -606,7 +713,7 @@ def _sources(folder,m,get,fa_keys,mode=None):
         daily.get('calls',0),daily.get('days',0),daily.get('gaps',0),
         daily.get('error') or ('skipped' if not daily else 'none'))
     diagnostic+=' complete={}/{}'.format(daily.get('full',0),daily.get('target','?'))
-    print('[v0.3.6]',diagnostic)
+    print('[v0.3.7]',diagnostic)
     errors.append(diagnostic)
     save_bytes(folder/'yahoo_averages.json',json.dumps(dict(run_id=m['run_id'],data=results)).encode())
     info.update(state='yahoo_partial',source='Yahoo averages',cutoff=None,last_game=None,
@@ -759,6 +866,7 @@ def process_history(folder,m,fa,roster):
         idx=['league_key','player_key']
         mask=feat.team_role.eq('fa') & pd.MultiIndex.from_frame(feat[idx]).isin(pd.MultiIndex.from_frame(conflicts))
         feat.loc[mask,'team_role']='unconfirmed'
+    review_board(watch,feat,m)
     return dict(zip(TABLES,[feat,logs,pd.DataFrame([info]),watch]))
 
 def load_history(db,folder,m):
@@ -802,6 +910,10 @@ def load_history(db,folder,m):
             if name=='player_features':kind=EXTRA.get(col,kind)
             defs.append('"'+col+'" '+kind)
         db.execute(f'CREATE TABLE IF NOT EXISTS {name} ('+','.join(defs)+', PRIMARY KEY('+pk+'))')
+        if name=='waiver_watch':
+            known={x[1] for x in db.execute('PRAGMA table_info(waiver_watch)')}
+            for col in df:
+                if col not in known:db.execute(f'ALTER TABLE waiver_watch ADD COLUMN "{col}" TEXT')
         if name=='player_features':
             known={x[1] for x in db.execute('PRAGMA table_info(player_features)')}
             for col,kind in EXTRA.items():
@@ -821,3 +933,12 @@ def load_history(db,folder,m):
         FROM latest_player_features f LEFT JOIN latest_waiver_watch w
         ON w.run_id=f.run_id AND w.league_key=f.league_key AND w.player_key=f.player_key
         WHERE f.team_role IN ('fa','waiver','unconfirmed')''')
+
+    db.execute('DROP VIEW IF EXISTS latest_fa_review')
+    db.execute('''CREATE VIEW latest_fa_review AS
+        SELECT w.*,f.pts AS pts_14d,f.three_pm AS threes_14d,f.stl AS stl_14d,
+               s.pts AS pts_season,s.stl AS stl_season
+        FROM latest_waiver_watch w
+        LEFT JOIN latest_player_features f ON f.league_key=w.league_key AND f.player_key=w.player_key AND f.window='14d'
+        LEFT JOIN latest_player_features s ON s.league_key=w.league_key AND s.player_key=w.player_key AND s.window='season'
+        ORDER BY CASE WHEN w.priority LIKE 'WATCH%' THEN 0 WHEN w.entry_key='scan' THEN 1 ELSE 2 END,w.league,w.review_state,f.pts DESC''')
