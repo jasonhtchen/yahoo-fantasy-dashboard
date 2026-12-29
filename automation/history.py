@@ -10,11 +10,8 @@ import pandas as pd
 ROOT = Path("data/warehouse")
 DB = ROOT / "fantasy.sqlite3"
 GAME_KEY = '478'
-LEAGUES = {
-    'flk':  ('478.l.900001',  '478.l.900001.t.2', 10),
-    'nccu': ('478.l.900002', '478.l.900002.t.2', 12),
-    'orca': ('478.l.900003', '478.l.900003.t.2', 14),
-}
+from league_config import profiles
+LEAGUES = profiles(history=True)
 SELECT = list(LEAGUES)
 FORCE_WEEKS = set()   # 例如 {3, 7}，強制重抓曾經結算的指定週
 LOOKAHEAD = 1         # 0 只到本週，1 含下週，99 到 Yahoo end_week

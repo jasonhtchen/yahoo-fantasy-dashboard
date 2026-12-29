@@ -10,11 +10,8 @@ RAW_DIR = Path("data/raw")
 LOAD_MODE = "latest"  # latest / date / run
 TARGET_DATE = None    # e.g. "2026-12-08"
 TARGET_RUN_ID = None  # e.g. "20261209_152604_219169"
-LEAGUES = {
-    "flk": {"league_key": "478.l.900001", "team_key": "478.l.900001.t.2"},
-    "nccu": {"league_key": "478.l.900002", "team_key": "478.l.900002.t.2"},
-    "orca": {"league_key": "478.l.900003", "team_key": "478.l.900003.t.2"},
-}
+from league_config import profiles
+LEAGUES = profiles(history=False)
 print("Raw directory:", RAW_DIR.resolve())
 
 from datetime import timedelta

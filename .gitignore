@@ -15,3 +15,18 @@ archive/
 !.env.example
 credentials.json
 token.json
+# Local configuration and backups
+.env
+leagues.json
+*.bundle
+
+.env.*
+!.env.example
+.venv/
+data/
+*.sqlite*
+*.db
+*.log
+*.bundle
+__pycache__/
+.ipynb_checkpoints/

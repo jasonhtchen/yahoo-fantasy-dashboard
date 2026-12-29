@@ -11,20 +11,8 @@ BASE_URL = "https://fantasysports.yahooapis.com/fantasy/v2"
 
 GAME_KEY = "478"
 
-LEAGUES = {
-    "flk": {
-        "league_key": "478.l.900001",
-        "team_key": "478.l.900001.t.2"
-    },
-    "nccu": {
-        "league_key": "478.l.900002",
-        "team_key": "478.l.900002.t.2"
-    },
-    "orca": {
-        "league_key": "478.l.900003",
-        "team_key": "478.l.900003.t.2"
-    }
-}
+from league_config import profiles
+LEAGUES = profiles(history=False)
 
 # v0.4 Lite: keep the existing registry and fetch/save workflow.
 FA_PAGE_SIZE = 25
