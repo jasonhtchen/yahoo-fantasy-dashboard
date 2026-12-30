@@ -1,12 +1,22 @@
-# Yahoo Fantasy Basketball Dashboard
+# Yahoo Fantasy Basketball Analytics Pipeline
+
+I manage one team in each of three Yahoo Fantasy Basketball leagues. I built this pipeline to answer a question the weekly scoreboard leaves open. **Did I lose because my roster was weak, or because I faced an unusually strong opponent?**
+
+The current release produces a validated SQLite snapshot for analysis. An interactive dashboard is planned for a future release.
+
+## What one loss can hide
+
+**All-Play** compares my weekly totals with every other team in the league. In this example, I lost four categories to five against my scheduled opponent. The same numbers would have beaten all eight other teams.
+
+![All-Play example showing a 4–5 loss in the scheduled matchup and an 8–1 record against the full league](docs/images/all-play-example.png)
+
+*Illustrative report using synthetic data and the [All-Play calculations](automation/descriptive.py). The 4–5 score counts categories. The 8–1 record counts matchups.*
 
 ## Impact on my roster decisions
 
-I manage one team in each of three Yahoo Fantasy Basketball leagues. A weekly score tells me whether I beat my opponent. I built this dashboard to see **how my team compares with the rest of the league and which roster move would help most.**
+An 8–1 All-Play week gives me a reason to pause before dropping a player. I check whether a weak category persists across several weeks before making a change.
 
-For example, I could lose 4–5 to the strongest team in a 10-team league while posting numbers that would have beaten the other eight opponents. **All-Play** shows how my nine-category results would have stacked up against every other team that week. In that example, an 8–1 All-Play record gives me a reason to look closer before dropping a player.
-
-| Decision | How I use the dashboard |
+| Decision | How I use the results |
 | --- | --- |
 | Where does my team need help? | I track All-Play records and league ranks in each category across weeks. If I consistently rank near the bottom in rebounds, I know where to look for an upgrade, even after a win. |
 | Should I hold or drop a player? | I compare his recent production with his longer-term averages and check which categories I would lose by cutting him. A scoring slump matters less if he still supplies the blocks I need. |
@@ -17,7 +27,7 @@ NBA schedule coverage can be incomplete. I verify game dates and lineup eligibil
 
 ## How it works
 
-A Windows-first Python pipeline for comparing fantasy basketball teams across three Yahoo leagues. It turns daily rosters, historical box scores and transactions into a queryable SQLite snapshot. This release focuses on descriptive analysis. Yahoo access is read-only. Lineup changes, player acquisitions, trade submissions and win predictions are outside the scope of this release.
+The Windows-first Python pipeline turns daily rosters, historical box scores and transactions into a queryable SQLite snapshot. This release focuses on descriptive analysis. Yahoo access is read-only. Lineup changes, player acquisitions, trade submissions and win predictions are outside the scope of this release.
 
 [Architecture and troubleshooting](docs/architecture.md) · [ER diagrams and SQL examples](docs/schema.md) · [SQLite data dictionary](docs/dictionary.md)
 
