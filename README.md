@@ -1,6 +1,96 @@
 # Yahoo Fantasy Basketball Dashboard
 
-A Windows-first Python pipeline for comparing fantasy basketball teams across three Yahoo leagues. It turns daily rosters, historical box scores and transactions into a queryable SQLite snapshot. This release focuses on descriptive analysis. It does not place trades or predict wins.
+A Windows-first Python pipeline for comparing fantasy basketball teams across three Yahoo leagues. It turns daily rosters, historical box scores and transactions into a queryable SQLite snapshot. This release focuses on descriptive analysis. Yahoo access is read-only. Lineup changes, player acquisitions, trade submissions and win predictions are outside the scope of this release.
+
+[Architecture and troubleshooting](docs/architecture.md) · [ER diagrams and SQL examples](docs/schema.md) · [SQLite data dictionary](docs/dictionary.md)
+
+## How to read the team names
+
+I manage one team in each of three Yahoo Fantasy Basketball leagues. I named each league profile after my team. The lowercase codes appear in configuration files, Python code and SQL results.
+
+| Profile code | My team | Teams in its league | All-Play pairs per week |
+| --- | --- | ---: | ---: |
+| `flk` | Foul Line King | 10 | 45 |
+| `nccu` | NCCU Griffins | 12 | 66 |
+| `orca` | Orca Runners | 14 | 91 |
+
+For example, `WHERE league = 'orca'` in `latest_roster_snapshot` selects roster rows for the entire 14-team league. To narrow the result to Orca Runners, also filter by the configured `team_key`. The profile code is a local label. Yahoo identifies the league and the team separately through `league_key` and `team_key`.
+
+**All-Play** asks how each team would have done against every other team in its own league that week. Orca Runners has 13 possible opponents. Counting each pair once across that league gives 14 × 13 ÷ 2 = 91 comparisons. The three leagues together produce **202 comparisons across 36 teams** per weekly snapshot.
+
+## System architecture
+
+The Python pipeline combines daily roster data with weekly history. Analysts query a validated copy while the warehouse continues to receive updates.
+
+```mermaid
+flowchart TD
+    schedule["Windows Task Scheduler"] --> job["Python pipeline"]
+    config["Local OAuth and league settings"] --> job
+    job --> collect["Collect and validate responses"]
+    yahoo["Yahoo Fantasy API"] --> collect
+    nba["NBA game logs or cached history"] --> features["Build player features"]
+    collect --> batch["Raw JSON to CSV and manifest"]
+    batch --> db[("SQLite warehouse")]
+    features --> db
+    yahoo --> weekly["Weekly sync and trade scans"]
+    weekly --> db
+    db --> metrics["Compute All-Play and category ranks"]
+    metrics --> qa{"Coverage and integrity checks"}
+    qa -->|Pass or warn| snap[("Validated SQLite snapshot")]
+    qa -->|Fail| keep["Keep previous delivery"]
+    snap --> analysis["Read-only SQL analysis"]
+    snap -.-> sync["Optional Drive sync task"]
+    classDef store fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef guard fill:#fef3c7,stroke:#b45309,color:#451a03
+    class db,snap store
+    class qa,keep guard
+```
+
+## Sequence diagram
+
+Follow one scheduled run from top to bottom. A warning can accompany a new delivery. If the job fails before it replaces the file, readers still see the previous snapshot. Check the run ID and timestamp before using it.
+
+```mermaid
+sequenceDiagram
+    participant Job as Python job
+    participant API as Yahoo Fantasy
+    participant DB as Warehouse
+    participant File as Local snapshot
+    participant Sync as Drive sync task
+    Job->>API: Request league and player data
+    API-->>Job: Return league-specific responses
+    Job->>Job: Validate dates and transform raw files
+    Job->>DB: Sync weekly history and load the daily batch
+    Job->>DB: Store trade scans and build All-Play
+    Job->>Job: Evaluate coverage and record warnings
+    alt Checks allow delivery
+        DB-->>Job: SQLite backup
+        Job->>Job: Filter and validate temporary copy
+        Job->>File: Replace previous snapshot
+    else Hard failure before replacement
+        Job->>Job: Report failure and retain previous file
+    end
+    opt Independent polling when configured
+        Sync->>File: Check snapshot identity and integrity
+        File-->>Sync: Return last completed delivery
+        Sync->>Sync: Copy only a newer validated snapshot
+    end
+```
+
+The optional Google Drive task runs independently. A successful local run does not confirm that the synced copy is current.
+
+## Data model
+
+```mermaid
+erDiagram
+    leagues ||--o{ teams : includes
+    leagues ||--o{ week_state : tracks
+    teams ||--o{ team_weekly : records
+    week_state ||--o{ team_weekly : groups
+    week_state ||--o{ matchup_schedule : schedules
+```
+
+These are the declared SQLite relationships for weekly history. Daily snapshots use a separate `run_id` to keep each collection batch together.
 
 ## What the numbers mean
 
@@ -25,7 +115,9 @@ This rehearsal generates synthetic teams, mocks external data and checks the pre
 
 ## Live mode for an existing installation
 
-This version targets game 478 and three fixed slot names (`flk`, `nccu`, `orca`). Some category preferences are specific to these slots. Use your own authorized data and follow each provider’s terms. The full pipeline requires an existing compatible historical warehouse at `data/warehouse/fantasy.sqlite3`. An empty database will not work. The historical notebooks illustrate the earlier workflow with synthetic identifiers. Do not run them against a production warehouse.
+This release expects Yahoo game 478 and exactly three profile keys in `leagues.json`. Keep `flk`, `nccu` and `orca` as written in `automation/leagues.example.json`, even if your teams have different names. For each profile, supply your own `league_key`, `team_key` and `team_count`. The collector reads the current week from the `flk` scoreboard. Optional category-based free-agent searches use profile-specific settings and are disabled by default.
+
+Use your own authorized data and follow each provider’s terms. The full pipeline requires an existing compatible historical warehouse at `data/warehouse/fantasy.sqlite3`. An empty database will not work. The historical notebooks illustrate the earlier workflow with synthetic identifiers. Do not run them against a production warehouse.
 
 1. Set up the dependencies in the Python environment you use for live mode. Bundled Windows launchers assume Anaconda under your user profile.
 2. Create the folder `%LOCALAPPDATA%\YahooFantasyLocal` outside the checkout. Copy `automation/leagues.example.json` to that folder as `leagues.json`. Enter the league and team keys for each slot and check the team counts.
@@ -43,6 +135,20 @@ SELECT phase, COUNT(*) FROM all_play_matchups GROUP BY phase;
 ```
 
 If the primary feed is unavailable, check the fallback coverage. A missing stat is not automatically zero. Keep raw responses, local settings, logs, database files and notebook outputs outside Git.
+
+## v0.9.0 release notes
+
+### Known Issues
+
+- The NBA Stats API may be unreachable intermittently. The pipeline uses Yahoo Fantasy historical data as a fallback. Check coverage before comparing player averages.
+- NBA schedule coverage has not been fully validated. Streaming fields such as remaining games and back-to-backs may be missing. Confirm the schedule for the first eligible lineup date before making a move.
+- Runtime version metadata may still refer to an earlier internal release. Check the Git commit used for the run when identifying the code version.
+
+### Planned Improvements
+
+- Validate NBA schedule coverage and add a fallback for missing games.
+- Record the release version and Git commit with each run.
+- Improve NBA data collection reliability and make partial coverage easier to identify.
 
 ## Release history
 
