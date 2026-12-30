@@ -15,26 +15,26 @@ def read_db(p):
 def inspect_db(p):
     with read_db(p) as db:
         if db.execute('pragma quick_check').fetchall()!=[('ok',)]:
-            raise ValueError('SQLite 完整性檢查失敗')
+            raise ValueError('SQLite integrity check failed')
         run,stamp = db.execute('select run_id,processed_at from pipeline_runs order by processed_at desc limit 1').fetchone()
         teams=dict(db.execute('select league,num_teams from leagues'))
         actual=dict(db.execute('select league,count(distinct team_key) from team_daily_snapshot where run_id=? group by league',(run,)))
         roles=set(db.execute('select distinct league,team_role from roster_snapshot where run_id=?',(run,)))
         if set(teams)!={'flk','orca','nccu'} or teams!=actual or not all((l,r) in roles for l in teams for r in ('my','opponent')):
-            raise ValueError('三盟隊數或對戰陣容不完整')
+            raise ValueError('Incomplete team counts or matchup rosters across the three leagues')
         return datetime.fromisoformat(stamp.replace('Z','+00:00')),run
 
 def publish(source,folder):
     src=Path(source).resolve(strict=True)
     out=Path(folder).resolve(strict=True)/NAME
     if src==out.resolve() or (out.exists() and src.samefile(out)):
-        raise ValueError('請把本機資料庫與同步副本分開')
+        raise ValueError('Choose separate locations for the local database and the synced copy')
     with tempfile.TemporaryDirectory() as td:
         snap=Path(td)/NAME
         deadline=time.monotonic()+60
         def guard(*args):
             if time.monotonic()>deadline:
-                raise TimeoutError('資料庫忙碌')
+                raise TimeoutError('Database busy')
         with read_db(src) as db, closing(sqlite3.connect(snap)) as copy:
             db.backup(copy,pages=256,progress=guard)
             copy.execute('pragma journal_mode=delete')
@@ -42,31 +42,31 @@ def publish(source,folder):
         if out.exists():
             last,prior=inspect_db(out)
             if last>stamp:
-                raise ValueError('來源比雲端資料夾副本舊，保留新版')
+                raise ValueError('The source is older than the synced copy. Keeping the newer copy')
             if (last,prior)==(stamp,run):
-                return '已是同一批 '+run
+                return 'Already synced run '+run
         with tempfile.NamedTemporaryFile(dir=out.parent,suffix='.partial',delete=False) as f:
             part=Path(f.name)
         try:
             shutil.copyfile(snap,part)
             if part.read_bytes()!=snap.read_bytes():
-                raise IOError('寫入驗證失敗')
+                raise IOError('Could not verify the written copy')
             os.replace(part,out)
         finally:
             part.unlink(missing_ok=True)
-        return '已寫入同步資料夾 '+stamp.isoformat()
+        return 'Copied to the sync folder at '+stamp.isoformat()
 
 def setup():
     import tkinter as tk
     from tkinter import filedialog as fd, messagebox as box
     root=tk.Tk()
     root.withdraw()
-    src=fd.askopenfilename(title='選擇原排程固定更新的本機 fantasy_latest.sqlite3',filetypes=[('SQLite','*.sqlite3'),('All','*.*')])
+    src=fd.askopenfilename(title='Select the local fantasy_latest.sqlite3 updated by the scheduled pipeline',filetypes=[('SQLite','*.sqlite3'),('All','*.*')])
     if not src: return
-    folder=fd.askdirectory(title='選 Google Drive 的「我的雲端硬碟」或其中的私人資料夾',mustexist=True)
+    folder=fd.askdirectory(title='Select My Drive or a private folder inside it',mustexist=True)
     if not folder: return
     dest=Path(folder)/'Yahoo Fantasy Sync'
-    if not box.askokcancel(TASK,f'來源 {src}\n目的 {dest / NAME}\n請確認目的位置為私人資料夾。將更新此副本並建立或更新同名 Windows 排程，登入期間每 15 分鐘檢查一次。'):
+    if not box.askokcancel(TASK,f'Source: {src}\nDestination: {dest / NAME}\nConfirm that the destination is private. This will update the copy and create or update the Windows task to check every 15 minutes while you are signed in.'):
         return
     dest.mkdir(exist_ok=True)
     msg=publish(src,dest)
@@ -78,7 +78,7 @@ def setup():
     if not exe.exists(): exe=Path(sys.executable)
     command=f'"{exe}" "{script}" --run'
     subprocess.run(['schtasks.exe','/Create','/TN',TASK,'/SC','MINUTE','/MO','15','/TR',command,'/IT','/F'],check=True)
-    box.showinfo(TASK,msg+'\n排程建立成功。請在 Google Drive 網頁確認同步完成。')
+    box.showinfo(TASK,msg+'\nScheduled task created. Verify the sync in Google Drive on the web.')
 
 if __name__=='__main__':
     HOME.mkdir(parents=True,exist_ok=True)
@@ -100,5 +100,5 @@ if __name__=='__main__':
         logging.exception('Sync error')
         if len(sys.argv)==1:
             from tkinter import messagebox
-            messagebox.showerror(TASK,f'設定未完成。{err}\n詳見 {HOME / "sync.log"}')
+            messagebox.showerror(TASK,f'Setup failed. {err}\nSee {HOME / "sync.log"}')
         raise

@@ -13,9 +13,9 @@ GAME_KEY = '478'
 from league_config import profiles
 LEAGUES = profiles(history=True)
 SELECT = list(LEAGUES)
-FORCE_WEEKS = set()   # 例如 {3, 7}，強制重抓曾經結算的指定週
-LOOKAHEAD = 1         # 0 只到本週，1 含下週，99 到 Yahoo end_week
-MODE = "sync"         # sync 連線同步，offline 只查現有 DB
+FORCE_WEEKS = set()   # Re-fetch selected final weeks, e.g. {3, 7}.
+LOOKAHEAD = 1         # 0 stops at this week, 1 includes next week, 99 runs through end_week.
+MODE = "sync"         # Use sync to fetch Yahoo data or offline to query the local database.
 CATS = {'5':'fg_pct','8':'ft_pct','10':'three_pm','12':'pts','15':'reb',
         '16':'ast','17':'stl','18':'blk','19':'to'}
 def utc():
@@ -91,62 +91,62 @@ def flat(items):
 def indexed(obj):
     if isinstance(obj,list): return obj
     seq=[obj[k] for k in sorted((k for k in obj if k.isdigit()),key=int)]
-    check(int(obj.get('count',len(seq)))==len(seq),'Yahoo count 不符')
+    check(int(obj.get('count',len(seq)))==len(seq),'Yahoo count mismatch')
     return seq
 
 def num(x):
     if x in (None,'','-','--'): return None
     v=float(x)
-    check(math.isfinite(v) and v>=0,'無效數值')
+    check(math.isfinite(v) and v>=0,'Invalid numeric value')
     return v
 
 def integer(x):
     v=num(x)
     if v is None: return None
-    check(v.is_integer(),'計數應為整數')
+    check(v.is_integer(),'Expected an integer count')
     return int(v)
 
 def shot(stats,pair,pct):
     counts=stats.get(pair)
     rate=num(stats.get(pct))
-    check(rate is None or rate<=1,'命中率超出範圍')
+    check(rate is None or rate<=1,'Shooting percentage out of range')
     if counts in (None,'','-','--'):
-        check(rate is not None,'缺少命中率和出手數')
+        check(rate is not None,'Missing both the shooting percentage and attempts')
         return None,None,rate
     made,att=map(integer,str(counts).split('/'))
-    check(made is not None and att is not None and made<=att,'命中／出手異常')
+    check(made is not None and att is not None and made<=att,'Invalid makes or attempts')
     if att and rate is not None:
-        check(abs(rate-made/att)<=0.00101,'命中率與出手數不符')
+        check(abs(rate-made/att)<=0.00101,'Shooting percentage does not match makes and attempts')
     return made,att,(made/att if att else None)
 
 def parse(payload,code,requested=None):
     lk,owner,count=LEAGUES[code]
     meta,body=payload['fantasy_content']['league']
-    check(meta['league_key']==lk and int(meta['num_teams'])==count,'聯盟或隊數不符')
+    check(meta['league_key']==lk and int(meta['num_teams'])==count,'League or team count mismatch')
     board=body['scoreboard']
     week=int(board['week'])
-    check(week==int(meta['current_week'] if requested is None else requested),'Yahoo 回傳週次不符')
+    check(week==int(meta['current_week'] if requested is None else requested),'Yahoo returned an unexpected week')
     matchups=[x['matchup'] for x in indexed(board['0']['matchups'])]
-    check(len(matchups)*2==count,'配對不足，可能是輪空或季後賽')
+    check(len(matchups)*2==count,'Too few matchups. Check for byes or playoffs')
     periods={(m['week_start'],m['week_end']) for m in matchups}
-    check(len(periods)==1,'週起訖不一致')
+    check(len(periods)==1,'Week boundaries differ across matchups')
     start,end=periods.pop()
-    check(date.fromisoformat(start)<=date.fromisoformat(end),'週日期無效')
+    check(date.fromisoformat(start)<=date.fromisoformat(end),'Invalid week dates')
     statuses={m['status'] for m in matchups}
     final=statuses=={'postevent'}
     state='final' if final else ('scheduled' if statuses=={'preevent'} else 'provisional')
     seen={}; pairs=[]; rows=[]
     for m in matchups:
-        check(int(m['week'])==week,'配對週次不符')
+        check(int(m['week'])==week,'Matchup week mismatch')
         group={}
         for item in indexed(m['0']['teams']):
             team=item['team']
             head,detail=flat(team[0]),flat(team[1:])
             k=head['team_key']
-            check(k.startswith(lk+'.t.') and k not in seen,'隊伍錯置或重複')
+            check(k.startswith(lk+'.t.') and k not in seen,'Team belongs to another league or appears twice')
             seen[k]=head['name']
             group[k]=(head,detail)
-        check(len(group)==2,'不是雙隊配對')
+        check(len(group)==2,'Expected two teams per matchup')
         a,b=sorted(group)
         def points(k):
             return num((group[k][1].get('team_points') or {}).get('total'))
@@ -156,19 +156,19 @@ def parse(payload,code,requested=None):
         for k,opp in [(a,b),(b,a)]:
             h,d=group[k]
             ts=d['team_stats']
-            check(int(ts.get('week',week))==week,'統計週次不符')
+            check(int(ts.get('week',week))==week,'Stats week mismatch')
             stats={str(x['stat']['stat_id']):x['stat'].get('value') for x in ts['stats']}
-            check(set(CATS)<=stats.keys(),f'{k} 缺九項欄位')
+            check(set(CATS)<=stats.keys(),f'{k} is missing one or more of the nine categories')
             gm,ga,fg=shot(stats,'9004003','5')
             fm,fa,ft=shot(stats,'9007006','8')
             values=[integer(stats[i]) for i in list(CATS)[2:]]
-            check(None not in values,f'{k} 缺計數，不把缺值當 0')
+            check(None not in values,f'{k} has missing counts. Missing values cannot be treated as zero')
             games=(d.get('team_remaining_games') or {}).get('total') or {}
             rem,done,live=[integer(games.get(i+'_games')) for i in ('remaining','completed','live')]
-            check(not rem and not live,'結算狀態仍有未打場次')
+            check(not rem and not live,'Final matchup still has unplayed games')
             rows.append((lk,week,k,seen[k],opp,seen[opp],int(k==owner),rem,done,live,
                          num((h.get('roster_adds') or {}).get('value')),gm,ga,fm,fa,fg,ft,*values))
-    check(len(seen)==count and owner in seen,'隊伍清單或我的 team_key 不符')
+    check(len(seen)==count and owner in seen,'Team list or configured team_key mismatch')
     return meta,week,start,end,state,seen,pairs,rows
 
 def save_week(db,code,parsed,rid,stamp,path,anchor):
@@ -177,9 +177,9 @@ def save_week(db,code,parsed,rid,stamp,path,anchor):
     if anchor is None:
         anchor=meta
     current=int(anchor['current_week'])
-    check(int(anchor['start_week'])<=w<=int(anchor['end_week']),'超出賽季')
-    check(str(meta['season'])==str(anchor['season']),'跨賽季混用')
-    check(w<=current or state=='scheduled','未來週狀態異常')
+    check(int(anchor['start_week'])<=w<=int(anchor['end_week']),'Week outside the season')
+    check(str(meta['season'])==str(anchor['season']),'Season mismatch')
+    check(w<=current or state=='scheduled','Unexpected status for a future week')
     # Only a previously saved provisional week may wait one more cycle.
     if w == current-1 and state == 'provisional':
         previous=db.execute('SELECT state,week_start,week_end FROM week_state WHERE league_key=? AND week=?',
@@ -188,13 +188,13 @@ def save_week(db,code,parsed,rid,stamp,path,anchor):
         if (previous == ('provisional',start,end) and known == set(seen)
                 and all(pair[4] in ('midevent','postevent','preevent') for pair in pairs)):
             return 'deferred'
-    check(w>=current or state=='final','過去週尚未結算，保留舊資料')
+    check(w>=current or state=='final','Past week is still open. Keeping previous data')
     old=db.execute('SELECT state,fetched_at FROM week_state WHERE league_key=? AND week=?',(lk,w)).fetchone()
     if old:
-        check(old[0]!='final' or state=='final','拒絕以快照覆蓋結算')
-        check(old[1]<=stamp,'已有較新資料')
+        check(old[0]!='final' or state=='final','Cannot replace final results with a snapshot')
+        check(old[1]<=stamp,'Newer data already exists')
     known={x[0] for x in db.execute('SELECT team_key FROM teams WHERE league_key=?',(lk,))}
-    check(not known or known==set(seen),'聯盟隊伍 ID 變動，請先核對')
+    check(not known or known==set(seen),'League team IDs have changed. Verify them before continuing')
     if w==current:
         db.execute("""INSERT INTO leagues VALUES (?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(league_key) DO UPDATE SET league_name=excluded.league_name,
@@ -216,7 +216,7 @@ def save_week(db,code,parsed,rid,stamp,path,anchor):
 
 def sync(db,get,selected,force,ahead,root):
     rid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'_'+uuid.uuid4().hex[:8]
-    print('同步批次',rid)
+    print('Sync run',rid)
     def load(code,w=None,anchor=None):
         lk=LEAGUES[code][0]
         endpoint=f'league/{lk}/scoreboard'+('' if w is None else f';week={w}')
@@ -233,14 +233,14 @@ def sync(db,get,selected,force,ahead,root):
                 result=save_week(db,code,parsed,rid,stamp,raw,anchor) or parsed[4]
                 db.execute('INSERT INTO sync_log VALUES (?,?,?,?,?,?,?)',
                            (rid,stamp,lk,parsed[1],result,endpoint,raw))
-            print(code,'W'+str(parsed[1]),result,len(parsed[-1]),'筆結算')
+            print(code,'W'+str(parsed[1]),result,len(parsed[-1]),'final rows')
             return parsed[0]
         except Exception as e:
             msg=type(e).__name__+' '+str(e)[:170]
             with db:
                 db.execute('INSERT OR REPLACE INTO sync_log VALUES (?,?,?,?,?,?,?)',
                            (rid,utc(),lk,w or 0,'error',msg,raw))
-            print('未寫入',code,w or 'current',msg)
+            print('Skipped write',code,w or 'current',msg)
             if isinstance(e,PermissionError): raise
             return None
     for code in selected:
@@ -249,7 +249,7 @@ def sync(db,get,selected,force,ahead,root):
         if not anchor: continue
         now=int(anchor['current_week'])
         last=min(int(anchor['end_week']),now+ahead)
-        # 先抓下週，再補過去。過去缺漏的週次於下一次同步重試。
+        # Fetch next week first. Retry any gaps in prior weeks on the next sync.
         for w in [*range(now+1,last+1),*range(int(anchor['start_week']),now)]:
             if w<now and w not in force:
                 complete=db.execute("""SELECT COUNT(*) FROM v_team_stats

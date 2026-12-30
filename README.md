@@ -1,12 +1,29 @@
 # Yahoo Fantasy Basketball Dashboard
 
+## Impact on my roster decisions
+
+I manage one team in each of three Yahoo Fantasy Basketball leagues. A weekly score tells me whether I beat my opponent. I built this dashboard to see **how my team compares with the rest of the league and which roster move would help most.**
+
+For example, I could lose 4–5 to the strongest team in a 10-team league while posting numbers that would have beaten the other eight opponents. **All-Play** shows how my nine-category results would have stacked up against every other team that week. In that example, an 8–1 All-Play record gives me a reason to look closer before dropping a player.
+
+| Decision | How I use the dashboard |
+| --- | --- |
+| Where does my team need help? | I track All-Play records and league ranks in each category across weeks. If I consistently rank near the bottom in rebounds, I know where to look for an upgrade, even after a win. |
+| Should I hold or drop a player? | I compare his recent production with his longer-term averages and check which categories I would lose by cutting him. A scoring slump matters less if he still supplies the blocks I need. |
+| Which free agent should I add? | I compare available players with the player I would drop. If rebounds are close, I look for a rebounding gain and check what it might cost me in free throw percentage. |
+| When should I make the move? | I start with the first date the league lets me use a pickup. Then I check the remaining schedule against open lineup slots and count how many extra starts the swap would actually give me. |
+
+NBA schedule coverage can be incomplete. I verify game dates and lineup eligibility in Yahoo before making a move.
+
+## How it works
+
 A Windows-first Python pipeline for comparing fantasy basketball teams across three Yahoo leagues. It turns daily rosters, historical box scores and transactions into a queryable SQLite snapshot. This release focuses on descriptive analysis. Yahoo access is read-only. Lineup changes, player acquisitions, trade submissions and win predictions are outside the scope of this release.
 
 [Architecture and troubleshooting](docs/architecture.md) · [ER diagrams and SQL examples](docs/schema.md) · [SQLite data dictionary](docs/dictionary.md)
 
 ## How to read the team names
 
-I manage one team in each of three Yahoo Fantasy Basketball leagues. I named each league profile after my team. The lowercase codes appear in configuration files, Python code and SQL results.
+I named each league profile after the team I manage. The lowercase codes appear in configuration files, Python code and SQL results.
 
 | Profile code | My team | Teams in its league | All-Play pairs per week |
 | --- | --- | ---: | ---: |
@@ -16,7 +33,7 @@ I manage one team in each of three Yahoo Fantasy Basketball leagues. I named eac
 
 For example, `WHERE league = 'orca'` in `latest_roster_snapshot` selects roster rows for the entire 14-team league. To narrow the result to Orca Runners, also filter by the configured `team_key`. The profile code is a local label. Yahoo identifies the league and the team separately through `league_key` and `team_key`.
 
-**All-Play** asks how each team would have done against every other team in its own league that week. Orca Runners has 13 possible opponents. Counting each pair once across that league gives 14 × 13 ÷ 2 = 91 comparisons. The three leagues together produce **202 comparisons across 36 teams** per weekly snapshot.
+Orca Runners has 13 possible opponents. Counting each pair once across that league gives 14 × 13 ÷ 2 = 91 comparisons. The three leagues together produce **202 comparisons across 36 teams** per weekly snapshot.
 
 ## System architecture
 
