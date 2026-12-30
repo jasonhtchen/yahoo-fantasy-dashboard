@@ -1,5 +1,7 @@
 # Yahoo Fantasy Basketball Analytics Pipeline
 
+[![Offline Tests](https://github.com/jasonhtchen/yahoo-fantasy-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/jasonhtchen/yahoo-fantasy-dashboard/actions/workflows/tests.yml)
+
 I manage one team in each of three Yahoo Fantasy Basketball leagues. I built this pipeline to answer a question the weekly scoreboard leaves open. **Did I lose because my roster was weak, or because I faced an unusually strong opponent?**
 
 The current release produces a validated SQLite snapshot for analysis. An interactive dashboard is planned for a future release.
