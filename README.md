@@ -6,6 +6,12 @@ I manage one team in each of three Yahoo Fantasy Basketball leagues. I built thi
 
 The current release produces a validated SQLite snapshot for analysis. An interactive dashboard is planned for a future release.
 
+[Architecture](#system-architecture) ·
+[Data Model](#data-model) ·
+[Quick Start](#try-it-offline) ·
+[Roadmap](#product-roadmap) ·
+[Release History](#release-history)
+
 ## What one loss can hide
 
 **All-Play** compares my weekly totals with every other team in the league. In this example, I lost four categories to five against my scheduled opponent. The same numbers would have beaten all eight other teams.
@@ -165,6 +171,17 @@ SELECT phase, COUNT(*) FROM all_play_matchups GROUP BY phase;
 
 If the primary feed is unavailable, check the fallback coverage. A missing stat is not automatically zero. Keep raw responses, local settings, logs, database files and notebook outputs outside Git.
 
+## Product Roadmap
+
+The project is organized into three analytics
+development phases.
+
+- Phase 1 — Descriptive Analytics
+- Phase 2 — Diagnostic Analytics
+- Phase 3 — Predictive and Prescriptive Analytics
+
+[View the full product roadmap](docs/ROADMAP.md)
+
 ## v0.9.0 release notes
 
 ### Known Issues
@@ -173,7 +190,7 @@ If the primary feed is unavailable, check the fallback coverage. A missing stat 
 - NBA schedule coverage has not been fully validated. Streaming fields such as remaining games and back-to-backs may be missing. Confirm the schedule for the first eligible lineup date before making a move.
 - Runtime version metadata may still refer to an earlier internal release. Check the Git commit used for the run when identifying the code version.
 
-### Planned Improvements
+### Technical Improvements
 
 - Validate NBA schedule coverage and add a fallback for missing games.
 - Record the release version and Git commit with each run.
@@ -182,3 +199,4 @@ If the primary feed is unavailable, check the fallback coverage. A missing stat 
 ## Release history
 
 v0.5 separated snapshot and game dates. v0.6 added the warehouse. v0.7 automated collection and delivery. v0.8 added full-league coverage and quality checks. v0.9 separates private league configuration from application code. Earlier commits in this public edition were rebuilt with sanitized identifiers and cleared notebook outputs. Their hashes differ from the original local history. This README takes precedence over older setup notes.
+
